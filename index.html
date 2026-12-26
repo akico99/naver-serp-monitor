@@ -37,7 +37,7 @@
   .stat span { color: var(--muted); font-size: 12px; }
   .stat.warn b { color: var(--orange); }
   .stat.ok b { color: var(--green); }
-  .filters { display: grid; grid-template-columns: 1.1fr 0.7fr 1.4fr 0.8fr 0.9fr 0.7fr; gap: 12px; background: white; border: 1px solid var(--line); border-radius: 14px; padding: 15px; margin-bottom: 16px; }
+  .filters { display: grid; grid-template-columns: 1.1fr 1.1fr 0.7fr 1.4fr 0.8fr 0.9fr 0.7fr; gap: 12px; background: white; border: 1px solid var(--line); border-radius: 14px; padding: 15px; margin-bottom: 16px; }
   .field label { display: block; color: var(--muted); font-size: 12px; font-weight: 700; margin: 0 0 6px 2px; }
   .field select, .field input { width: 100%; min-height: 42px; border: 1px solid var(--line); border-radius: 9px; background: #fff; padding: 0 11px; color: var(--ink); font-weight: 600; }
   .checkbox-row { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-height: 42px; }
@@ -74,6 +74,8 @@
   .vol { font-weight: 800; }
   .footnote { color: var(--muted); font-size: 12px; line-height: 1.55; margin-top: 12px; }
   .empty-row td { text-align: center; color: var(--muted); padding: 40px; }
+  .run-note { margin: -4px 0 16px; padding: 10px 14px; border-radius: 12px; border: 1px solid #c7d7fe; background: #eef4ff; color: #3538cd; font-size: 13px; font-weight: 600; line-height: 1.5; }
+  .collected-at.carried { color: var(--orange); }
 </style>
 </head>
 <body>
@@ -98,6 +100,7 @@
       </div>
 
       <section class="filters">
+        <div class="field"><label for="fRun">기준 회차</label><select id="fRun"><option value="">최신 (키워드별 마지막 수집)</option></select></div>
         <div class="field"><label for="fSearch">키워드 검색</label><input id="fSearch" type="text" placeholder="키워드로 찾기" /></div>
         <div class="field"><label for="fCategory">주제</label><select id="fCategory"><option value="">전체</option></select></div>
         <div class="field"><label>기준 업체 (체크한 업체만 판단)</label><div class="checkbox-row" id="fCompanyChecks"></div></div>
@@ -105,6 +108,7 @@
         <div class="field"><label for="fType">노출 유형</label><select id="fType"><option value="">전체</option></select></div>
         <div class="field"><label for="fStatus">수집 상태</label><select id="fStatus"><option value="">전체</option><option value="collected">수집됨</option><option value="missing">미수집</option></select></div>
       </section>
+      <p class="run-note" id="runNote" hidden></p>
 
       <div class="legend">
         <span><span class="hit place" style="padding:3px 8px;">플레이스 1위</span> 플레이스 ID 일치</span>
@@ -137,9 +141,13 @@
 
   <script src="data/master_keywords.js"></script>
   <script src="data/keywords_index.js"></script>
+  <script src="data/runs/index.js"></script>
   <script>
     const master = window.MASTER_KEYWORDS || [];
-    const index = window.KEYWORDS_INDEX || {};
+    const latestIndex = window.KEYWORDS_INDEX || {};
+    let index = latestIndex;          // 기준 회차를 고르면 그 회차 데이터로 바뀐다
+    let selectedRun = null;           // 고른 회차(window.RUN_DATA[id]), 최신이면 null
+    const runsIndex = (window.RUNS_INDEX && window.RUNS_INDEX.runs) || [];
     // collector/companies.py 와 맞춰서 유지 — 업체를 추가/변경하면 여기도 같이 고칠 것
     const COMPANIES = [
       { code: '국', name: '국가대표' },
@@ -198,8 +206,14 @@
     const categories = [...new Set(master.map(r => r['주제']).filter(Boolean))].sort();
     document.querySelector('#fCategory').innerHTML += categories.map(c => `<option value="${esc(c)}">${esc(c)}</option>`).join('');
     const TYPE_LIST = ['플레이스', '웹사이트', '블로그', '카페', '인플루언서', '클립', '영상', '뉴스', '쇼핑', '지식iN', '브랜드'];
-    const typesSeen = new Set(Object.values(index).flatMap(e => (e.exposure || []).map(h => h.ctype || (h.kind === 'place' ? '플레이스' : ''))));
-    document.querySelector('#fType').innerHTML += TYPE_LIST.filter(t => typesSeen.has(t)).map(t => `<option value="${esc(t)}">${esc(t)}만</option>`).join('');
+    function fillTypeOptions() {
+      const sel = document.querySelector('#fType');
+      const prev = sel.value;
+      const seen = new Set(Object.values(index).flatMap(e => (e.exposure || []).map(h => h.ctype || (h.kind === 'place' ? '플레이스' : ''))));
+      sel.innerHTML = '<option value="">전체</option>' + TYPE_LIST.filter(t => seen.has(t)).map(t => '<option value="' + esc(t) + '">' + esc(t) + '만</option>').join('');
+      sel.value = [...sel.options].some(o => o.value === prev) ? prev : '';
+    }
+    fillTypeOptions();
     const companyChecksEl = document.querySelector('#fCompanyChecks');
     companyChecksEl.innerHTML = COMPANIES.map(c => `<label><input type="checkbox" value="${esc(c.code)}" checked /> ${esc(c.name)}</label>`).join('');
     function checkedCompanyCodes() {
@@ -295,8 +309,10 @@
         const collected = isCollected(keyword);
         const entry = indexEntry(keyword);
         const vol = r['평균검색량'] != null ? Math.round(r['평균검색량']).toLocaleString() : '-';
-        const href = `detail.html?keyword=${encodeURIComponent(keyword)}`;
-        const collectedAt = collected && entry.latest_observed_at ? `<span class="collected-at">${esc(entry.latest_observed_at).replace('T',' ').slice(0,16)} 수집</span>` : (collected ? '' : '<span class="collected-at">미수집</span>');
+        const href = `detail.html?keyword=${encodeURIComponent(keyword)}` + (selectedRun ? '&run=' + selectedRun.id : '');
+        const collectedAt = collected && entry.latest_observed_at
+          ? '<span class="collected-at' + (entry.carried ? ' carried' : '') + '">' + esc(entry.latest_observed_at).replace('T', ' ').slice(0, 16) + ' 수집' + (entry.carried ? ' (직전 회차)' : '') + '</span>'
+          : (collected ? '' : '<span class="collected-at">' + (selectedRun ? '이 회차 미수집' : '미수집') + '</span>');
         const placeAreas = collected && entry.place_areas ? entry.place_areas : [];
         const placeAreaBadge = (collected && entry.layout ? `<span class="badge layout">${esc(entry.layout)}</span> ` : '') + (placeAreas.length ? `<span class="badge place-area">${esc(placeAreas.join(' · '))} 있음</span>` : '');
         const companyCells = COMPANIES.map(c => `<td class="company-cell" data-company="${esc(c.code)}">${companyCellHtml(keyword, collected, c.code)}</td>`).join('');
@@ -346,6 +362,61 @@
 
     renderStats();
     renderRows();
+
+    // 기준 회차(날짜별 보기): 고른 회차의 파일(data/runs/<회차>.js)만 불러와 같은 표로 다시 그린다.
+    // 그 회차에 수집하지 않은 키워드는 내보낼 때 26시간 안의 직전 수집분으로 채워 두었다(carried).
+    const runSelect = document.querySelector('#fRun');
+    runSelect.innerHTML += runsIndex.map(r => '<option value="' + r.id + '">' + esc(r.label) + '</option>').join('');
+    function indexFromRun(run) {
+      const out = {};
+      Object.keys(run.keywords || {}).forEach(kw => {
+        const e = run.keywords[kw];
+        out[kw] = { exposure: e.exposure || [], place_areas: e.place_areas || [], layout: e.layout, latest_observed_at: e.at,
+                    carried: !!e.carried, devices: { pc: { direct: { observed_at: e.at } } } };
+      });
+      return out;
+    }
+    function loadRun(id) {
+      return new Promise(resolve => {
+        const have = window.RUN_DATA && window.RUN_DATA[id];
+        if (have) return resolve(have);
+        const s = document.createElement('script');
+        s.src = 'data/runs/' + id + '.js';
+        s.onload = () => resolve((window.RUN_DATA || {})[id] || null);
+        s.onerror = () => resolve(null);
+        document.body.appendChild(s);
+      });
+    }
+    function renderRunNote() {
+      const note = document.querySelector('#runNote');
+      if (!selectedRun) { note.hidden = true; return; }
+      const meta = runsIndex.find(r => String(r.id) === String(selectedRun.id));
+      const carried = Object.values(selectedRun.keywords || {}).filter(e => e.carried).length;
+      note.hidden = false;
+      note.textContent = (meta ? meta.label.split(' · ')[0] : '고른 회차') + ' 기준입니다. ' +
+        (carried ? '이 회차에 수집하지 않은 키워드 ' + carried + '개는 직전 수집분으로 채웠고 수집 시각을 주황색으로 표시했습니다. ' : '') +
+        '키워드를 누르면 상세 화면도 이 회차로 열립니다.';
+    }
+    async function applyRun(id) {
+      if (!id) {
+        selectedRun = null;
+        index = latestIndex;
+      } else {
+        const run = await loadRun(id);
+        if (run) { selectedRun = run; index = indexFromRun(run); }
+        else { selectedRun = null; index = latestIndex; runSelect.value = ''; alert('이 회차 파일을 불러오지 못했습니다.'); }
+      }
+      const url = new URL(location.href);
+      if (selectedRun) url.searchParams.set('run', selectedRun.id); else url.searchParams.delete('run');
+      history.replaceState(null, '', url);
+      fillTypeOptions();
+      renderRunNote();
+      renderStats();
+      renderRows();
+    }
+    runSelect.addEventListener('change', () => applyRun(runSelect.value));
+    const runParam = new URLSearchParams(location.search).get('run');
+    if (runParam && runsIndex.some(r => String(r.id) === runParam)) { runSelect.value = runParam; applyRun(runParam); }
   </script>
 </body>
 </html>

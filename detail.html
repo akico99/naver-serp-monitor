@@ -143,6 +143,13 @@
   tr.ours-row td { background: #fff1f4; }
   .who-ours { color: #c01048; font-weight: 800; }
   .muted-s { color: #98a2b3; font-size: 11px; }
+  .run-pick { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 12px 20px 0; font-size: 12.5px; color: #475467; }
+  .run-pick label { font-weight: 700; color: #344054; }
+  .run-pick select { min-height: 34px; border: 1px solid #d0d5dd; border-radius: 8px; padding: 0 10px; font-weight: 700; color: #101828; background: #fff; }
+  .run-pick.past select { border-color: #155eef; box-shadow: 0 0 0 2px #d1e0ff; }
+  .heat-row.pickable .heat-label { cursor: pointer; }
+  .heat-row.pickable .heat-label b { text-decoration: underline dotted #98a2b3; text-underline-offset: 3px; }
+  .heat-row.picked .heat-label b { color: #155eef; }
 </style>
 </head>
 <body>
@@ -212,6 +219,7 @@
 
       <section class="panel flow-panel" id="ranking">
         <div class="panel-head"><h2>통합 순위</h2><span id="rankScope">최근 수집 기준</span></div>
+        <div class="run-pick" id="runPick" hidden><label for="runSelect">수집 회차</label><select id="runSelect"></select><span class="muted-s" id="runHint"></span></div>
         <div class="chips" id="typeChips"></div>
         <div class="table-wrap"><table class="mobile-cards"><thead><tr><th>노출유형</th><th>관련문서 순위</th><th>유형 내 순위</th><th>영역 · 블록 내 순위</th><th>제목</th><th>출처 · 작성일</th><th>누구 글</th></tr></thead><tbody id="flowRows"></tbody></table></div>
       </section>
@@ -444,6 +452,66 @@
     const TYPE_SHORT = { '광고':'광','플레이스':'플','웹사이트':'웹','블로그':'블','카페':'카','인플루언서':'인','지식iN':'지','클립':'클','영상':'영','뉴스':'뉴','쇼핑':'쇼','호텔':'호','브랜드':'브','업체정보':'업','질문':'질','기타':'기' };
     let activeType = '전체';
     let oursOnly = false;
+    // 날짜별 보기: 지난 회차를 고르면 data/history/<slug>/<회차>.js 를 불러와 통합 순위를 그 회차로 바꾼다.
+    // 회차 파일은 PC 기준이고, 행은 ROW_FIELDS 순서의 배열이다(collector/exporter.py export_history).
+    let runRows = null;
+    let runPicked = null;
+    const ROW_FIELDS = ['pos', 'sub', 'type', 'type_rank', 'area', 'title', 'source', 'url', 'date', 'meta', 'who', 'ours', 'conf'];
+    function latestObservedAt() {
+      const d = live && live.datasets && live.datasets.pc && live.datasets.pc.direct;
+      return (d && d.observation && d.observation.observed_at) || '';
+    }
+    function fmtRun(at) {
+      if (!at) return '';
+      const wd = '일월화수목금토'[new Date(at.slice(0, 10) + 'T00:00:00').getDay()];
+      return at.slice(5, 7) + '/' + at.slice(8, 10) + '(' + wd + ') ' + at.slice(11, 16);
+    }
+    function loadRunFile(id) {
+      const key = slug(live.keyword) + '/' + id;
+      return new Promise(resolve => {
+        const have = window.SERP_RUNS && window.SERP_RUNS[key];
+        if (have) return resolve(have);
+        const s = document.createElement('script');
+        s.src = 'data/history/' + slug(live.keyword) + '/' + id + '.js';
+        s.onload = () => resolve((window.SERP_RUNS || {})[key] || null);
+        s.onerror = () => resolve(null);
+        document.body.appendChild(s);
+      });
+    }
+    async function pickRun(id) {
+      const sel = document.querySelector('#runSelect');
+      const hit = ((live && live.runs) || []).find(r => String(r[0]) === String(id));
+      if (!id || !hit || hit[1] === latestObservedAt()) {
+        runRows = null; runPicked = null;
+      } else {
+        const d = await loadRunFile(id);
+        if (d) {
+          runPicked = d;
+          runRows = d.rows.map(a => { const o = {}; ROW_FIELDS.forEach((k, i) => { o[k] = a[i]; }); return o; });
+        } else {
+          runRows = null; runPicked = null;
+          toast('이 회차 파일을 불러오지 못했습니다.');
+        }
+      }
+      sel.value = runPicked ? String(runPicked.run) : '';
+      document.querySelector('#runPick').classList.toggle('past', !!runPicked);
+      const url = new URL(location.href);
+      if (runPicked) url.searchParams.set('run', runPicked.run); else url.searchParams.delete('run');
+      history.replaceState(null, '', url);
+      renderFlow(datasetFor(deviceSelect.value, vantageSelect.value));
+    }
+    function setupRunPicker() {
+      const sel = document.querySelector('#runSelect');
+      const runs = (live && live.runs) || [];
+      const latestAt = latestObservedAt();
+      const past = runs.filter(r => r[1] !== latestAt);
+      sel.innerHTML = '<option value="">최신 · ' + esc(fmtRun(latestAt)) + '</option>' + past.map(r => '<option value="' + r[0] + '">' + esc(fmtRun(r[1])) + '</option>').join('');
+      document.querySelector('#runHint').textContent = past.length ? '지난 ' + past.length + '회차를 고를 수 있습니다. 위 히트맵의 날짜를 눌러도 됩니다.' : '';
+      sel.onchange = () => pickRun(sel.value);
+      renderFlow(datasetFor(deviceSelect.value, vantageSelect.value));
+      const rp = new URLSearchParams(location.search).get('run');
+      if (rp) pickRun(rp);
+    }
     function renderFlow(data) {
       const hist = (live && live.history) || [];
       const heat = document.querySelector('#heat');
@@ -459,13 +527,20 @@
         const used = new Set(hist.flatMap(h => h.cells.map(c => c.t)));
         document.querySelector('#flowLegend').innerHTML = Object.keys(TYPE_COLORS).filter(t => used.has(t)).map(t => '<span><i style="background:' + TYPE_COLORS[t] + '"></i>' + t + '</span>').join('') + '<span><i style="background:#fff;box-shadow:0 0 0 2px #ff3b6b"></i>우리 업체</span>';
         const axis = '<div class="heat-axis">' + Array.from({ length: maxLen }, (_, i) => '<span>' + ((i + 1) % 5 === 0 || i === 0 ? i + 1 : '') + '</span>').join('') + '</div>';
+        const runIds = new Set(((live && live.runs) || []).map(r => String(r[0])));
         heat.innerHTML = axis + hist.map(h => {
           const d = h.at.replace('T', ' ').slice(5, 13) + '시';
-          return '<div class="heat-row"><div class="heat-label"><b>' + esc(d) + '</b>' + h.cells.length + '칸' + (h.legacy ? ' · 재계산' : '') + '</div>' +
+          const pickable = h.run != null && runIds.has(String(h.run));
+          const picked = pickable && (runPicked ? String(runPicked.run) === String(h.run) : h.at === latestObservedAt());
+          return '<div class="heat-row' + (pickable ? ' pickable' : '') + (picked ? ' picked' : '') + '" data-run="' + (pickable ? h.run : '') + '"><div class="heat-label"' + (pickable ? ' title="이 회차의 통합 순위 보기"' : '') + '><b>' + esc(d) + '</b>' + h.cells.length + '칸' + (h.legacy ? ' · 재계산' : '') + '</div>' +
             h.cells.map((c, i) => '<div class="heat-cell ' + (c.o ? 'ours' : '') + '" style="background:' + (TYPE_COLORS[c.t] || '#cfd4dc') + '" title="' + esc((i + 1) + '위 · ' + c.t + ' · ' + c.n + (c.o ? ' · ★' + c.o : '')) + '">' + (TYPE_SHORT[c.t] || '') + '</div>').join('') + '</div>';
         }).join('');
+        heat.querySelectorAll('.heat-row.pickable .heat-label').forEach(el => { el.onclick = () => pickRun(el.parentElement.dataset.run); });
       }
-      const rows = (data.meta && data.meta.flow_rows) || [];
+      const hasRuns = !!((live && live.runs) || []).length;
+      document.querySelector('#runPick').hidden = !hasRuns || deviceSelect.value !== 'pc';
+      const usingRun = !!runRows && deviceSelect.value === 'pc';
+      const rows = (usingRun ? runRows : null) || (data.meta && data.meta.flow_rows) || [];
       const counts = {};
       rows.forEach(r => { counts[r.type] = (counts[r.type] || 0) + 1; });
       const types = Object.keys(TYPE_COLORS).filter(t => counts[t]);
@@ -476,7 +551,8 @@
       chips.querySelectorAll('button').forEach(b => b.onclick = () => { activeType = b.dataset.t; renderFlow(datasetFor(deviceSelect.value, vantageSelect.value)); });
       chips.querySelector('#oursOnly').onchange = e => { oursOnly = e.target.checked; renderFlow(datasetFor(deviceSelect.value, vantageSelect.value)); };
       const shown = rows.filter(r => (activeType === '전체' || r.type === activeType) && (!oursOnly || r.ours));
-      document.querySelector('#rankScope').textContent = activeType === '전체' ? '화면 전체 · ' + rows.length + '행' : activeType + '만 · 유형 내 순위로 비교';
+      document.querySelector('#rankScope').textContent = (usingRun ? fmtRun(runPicked.observed_at) + ' 회차 · ' : (hasRuns ? '최신 회차 · ' : '')) +
+        (activeType === '전체' ? '화면 전체 · ' + rows.length + '행' : activeType + '만 · 유형 내 순위로 비교');
       document.querySelector('#flowRows').innerHTML = shown.map(r => {
         const title = r.url ? '<a class="link" href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.title || r.area) + '</a>' : esc(r.title || r.area) + (r.meta ? ' <span class="muted-s">' + esc(r.meta) + '</span>' : '');
         const area = esc(r.area) + (r.sub ? ' ' + r.sub + '위' : '');
@@ -591,6 +667,7 @@
       live = window.SERP_DATA || null;
       applyKeywordHeader();
       renderAll();
+      if (live && (live.runs || []).length) setupRunPicker();
     }
     // ?keyword=... 가 있으면 그 키워드 전용 데이터 파일을, 없으면 최근 수집분(latest.js)을
     // <script> 태그로 동적으로 불러온다 (file:// 로 직접 열어도 되도록 fetch 대신 스크립트
