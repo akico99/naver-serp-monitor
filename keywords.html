@@ -395,6 +395,7 @@
       note.hidden = false;
       note.textContent = (meta ? meta.label.split(' · ')[0] : '고른 회차') + ' 기준입니다. ' +
         (carried ? '이 회차에 수집하지 않은 키워드 ' + carried + '개는 직전 수집분으로 채웠고 수집 시각을 주황색으로 표시했습니다. ' : '') +
+        (selectedRun.rebuilt ? '검색화면 원본 보관 기간(45일)이 지난 회차라 저장된 순위와 판정으로 다시 만들었습니다. 상세 화면에서 광고·플레이스·관련질문은 화면 위치 기록이 없습니다. ' : '') +
         '키워드를 누르면 상세 화면도 이 회차로 열립니다.';
     }
     async function applyRun(id) {

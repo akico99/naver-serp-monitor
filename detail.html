@@ -552,7 +552,8 @@
       chips.querySelector('#oursOnly').onchange = e => { oursOnly = e.target.checked; renderFlow(datasetFor(deviceSelect.value, vantageSelect.value)); };
       const shown = rows.filter(r => (activeType === '전체' || r.type === activeType) && (!oursOnly || r.ours));
       document.querySelector('#rankScope').textContent = (usingRun ? fmtRun(runPicked.observed_at) + ' 회차 · ' : (hasRuns ? '최신 회차 · ' : '')) +
-        (activeType === '전체' ? '화면 전체 · ' + rows.length + '행' : activeType + '만 · 유형 내 순위로 비교');
+        (activeType === '전체' ? '화면 전체 · ' + rows.length + '행' : activeType + '만 · 유형 내 순위로 비교') +
+        (usingRun && runPicked.rebuilt ? ' · 원본 보관 기간이 지나 저장된 순위로 복원한 회차입니다. 광고·플레이스·관련질문은 화면 위치 기록이 없어 맨 위에 모았고, 관련문서 작성일은 없습니다.' : '');
       document.querySelector('#flowRows').innerHTML = shown.map(r => {
         const title = r.url ? '<a class="link" href="' + esc(r.url) + '" target="_blank" rel="noopener">' + esc(r.title || r.area) + '</a>' : esc(r.title || r.area) + (r.meta ? ' <span class="muted-s">' + esc(r.meta) + '</span>' : '');
         const area = esc(r.area) + (r.sub ? ' ' + r.sub + '위' : '');
